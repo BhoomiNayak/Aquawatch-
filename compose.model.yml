@@ -1,0 +1,20 @@
+services:
+  api:
+    build:
+      args:
+        INSTALL_REVIEW_MODEL: "true"
+    environment:
+      EXPERIMENTAL_TRIAGE: "true"
+    volumes:
+      - type: bind
+        source: ./backend/models/dinov2-small/review.pt
+        target: /srv/backend/models/dinov2-small/review.pt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backend/models/river_debris/detector.torchscript
+        target: /srv/backend/models/river_debris/detector.torchscript
+        read_only: true
+        bind:
+          create_host_path: false

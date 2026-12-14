@@ -1,0 +1,51 @@
+name: aquawatch-deployment
+services:
+  db:
+    image: postgis/postgis:15-3.3
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: aquawatch
+      POSTGRES_DB: aquawatch
+      POSTGRES_PASSWORD: ${AQUAWATCH_DB_PASSWORD:?Set a random hex database password}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aquawatch -d aquawatch"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://aquawatch:${AQUAWATCH_DB_PASSWORD}@db:5432/aquawatch
+      OPERATOR_TOKEN: ${AQUAWATCH_OPERATOR_TOKEN:?Set an operator token}
+      DEBUG: "false"
+      CORS_ORIGINS: ${AQUAWATCH_CORS_ORIGINS:-}
+      ALERTS_DRY_RUN: "true"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/api/v1/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+  ingress:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./backend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "127.0.0.1:${AQUAWATCH_PORT:-8012}:8080"
+volumes:
+  data:

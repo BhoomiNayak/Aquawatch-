@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Submit a photo · AquaWatch</title><link rel="stylesheet" href="style.css">
+</head>
+<body class="report-page">
+<header class="header"><h1 class="logo">AquaWatch</h1><a class="report-link" href="./">Water body map</a></header>
+<main class="report-card">
+  <h2>Submit a water photo</h2>
+  <form id="photo-form">
+    <label>Water body<select id="lake"><option value="">Enter coordinates</option></select></label>
+    <div class="coordinate-fields">
+      <label>Latitude<input type="number" name="latitude" min="-90" max="90" step="any" required></label>
+      <label>Longitude<input type="number" name="longitude" min="-180" max="180" step="any" required></label>
+    </div>
+    <label>Observation<select name="contamination_type">
+      <option value="others">General observation</option><option value="algal_bloom">Algal bloom</option>
+      <option value="solid_waste">Solid waste</option><option value="foam">Foam</option>
+      <option value="oil_spill">Oil spill</option><option value="sewage">Sewage</option>
+      <option value="industrial_discharge">Industrial discharge</option><option value="agricultural_runoff">Agricultural runoff</option>
+      <option value="fish_kill">Fish kill</option></select></label>
+    <label>When was the photo taken? (optional, local time)<input id="capture-time" type="datetime-local"></label>
+    <label>Photo <small>Centre the water surface and keep sun glare and banks out of the frame. JPEG or PNG · up to 10 MB</small><input type="file" name="image" accept="image/png,image/jpeg" required></label>
+    <button class="report-action" type="submit">Analyze and save report</button>
+  </form>
+  <p role="status" id="submission-state"></p>
+  <section id="analysis-result" hidden aria-live="polite">
+    <h3 id="result-lake"></h3><p id="result-score"></p><p id="result-estimate"></p><p id="result-objects"></p><canvas id="object-preview" hidden aria-label="Reported photo with detected floating waste and vegetation outlined"></canvas><p id="result-satellite"></p>
+  </section>
+</main>
+<script src="api.js"></script><script src="report.js"></script>
+</body></html>
