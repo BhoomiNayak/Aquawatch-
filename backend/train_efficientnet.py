@@ -2,8 +2,8 @@
 Train EfficientNet-B0 on EyeOnWater dataset (good/bad binary classification).
 
 Dataset: backend/datasets/EyeOnWater_Dataset/
-  - good/  (12,357 images - clean water)
-  - bad/   (10,019 images - polluted water)
+  - good/  (12,357 images - suitable for colour measurement)
+  - bad/   (10,019 images - unsuitable for colour measurement)
 
 Model: EfficientNet-B0 (pre-trained on ImageNet, fine-tune last layers)
 Output: models/efficientnet_water_quality.pt
@@ -39,7 +39,7 @@ def main():
     print("AquaWatch — Training EfficientNet-B0")
     print("=" * 50)
     print(f"Dataset: {DATASET_DIR}")
-    print(f"Classes: good (clean), bad (polluted)")
+    print(f"Classes: good (suitable photo), bad (unsuitable photo)")
     print(f"Batch size: {BATCH_SIZE}")
     print(f"Epochs: {EPOCHS}")
     print()

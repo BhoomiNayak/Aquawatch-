@@ -4,9 +4,9 @@ from pydantic import BaseModel
 
 
 class ForelUleResult(BaseModel):
-    fu_index: int
+    fu_index: int | None
     fu_color_name: str
-    fu_quality_score: float
+    fu_quality_score: float | None
     dominant_rgb: list[int]
 
 

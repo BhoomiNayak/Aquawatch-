@@ -6,15 +6,17 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     # Database
-    database_url: str = "postgresql://aquawatch:aquawatch_dev@localhost:5432/aquawatch"
+    database_url: str = "postgresql://aquawatch:aquawatch_dev@localhost:5433/aquawatch"
 
     # Server
     host: str = "0.0.0.0"
-    port: int = 8000
-    debug: bool = True
+    port: int = 8002
+    debug: bool = False
+    operator_token: str = ""
+    experimental_triage: bool = False
 
     # CORS
-    cors_origins: str = "*"
+    cors_origins: str = "http://localhost:8080,http://127.0.0.1:8080"
 
     # App
     app_name: str = "AquaWatch"

@@ -99,3 +99,5 @@ backend/reports/
 backend/eyeonwater_phash_clusters.csv
 backend/eyeonwater_split_train.csv
 backend/eyeonwater_split_val.csv
+backend/datasets/eyeonwater_field/
+backend/datasets/river_debris_v2/

@@ -3,7 +3,7 @@
  * Leaflet map + side panel for water body health monitoring.
  */
 
-const API_BASE = 'http://localhost:8002/api/v1';
+
 const MAP_CENTER = [12.97, 77.59]; // Bengaluru
 const MAP_ZOOM = 12;
 const REFRESH_INTERVAL = 30000;
@@ -54,6 +54,7 @@ function fetchWaterBodies() {
             if (data.water_bodies && data.water_bodies.length > 0) {
                 renderMarkers(data.water_bodies);
                 updateStats(data.count, data.water_bodies);
+                if (selectedId) { fetchDetail(selectedId); fetchReports(selectedId); }
                 hideEmpty();
             } else {
                 showEmpty();
@@ -62,7 +63,7 @@ function fetchWaterBodies() {
         .catch(function (err) {
             isLoading = false;
             showLoading(false);
-            showError('Cannot connect to backend. Is the server running on port 8000?');
+            showError('Cannot connect to backend. Is the server running on port 8002?');
             console.error('Fetch failed:', err);
         });
 }
@@ -70,14 +71,14 @@ function fetchWaterBodies() {
 function fetchDetail(id) {
     fetch(API_BASE + '/water-bodies/' + id)
         .then(function (res) { return res.json(); })
-        .then(function (data) { showDetail(data); })
+        .then(function (data) { if (selectedId === id) showDetail(data); })
         .catch(function (err) { console.error('Detail fetch failed:', err); });
 }
 
 function fetchReports(id) {
     fetch(API_BASE + '/water-bodies/' + id + '/reports?limit=5')
         .then(function (res) { return res.json(); })
-        .then(function (data) { renderReports(data.reports); })
+        .then(function (data) { if (selectedId === id) renderReports(data.reports); })
         .catch(function (err) { console.error('Reports fetch failed:', err); });
 }
 
@@ -96,9 +97,10 @@ function renderMarkers(waterBodies) {
             fillOpacity: 0.8
         });
 
+        const tooltip = document.createElement('span');
+        tooltip.textContent = wb.name + ' · ' + wb.risk_level.replace(/_/g, ' ') + ' (' + wb.risk_score.toFixed(1) + ')';
         marker.bindTooltip(
-            '<strong>' + wb.name + '</strong><br>' +
-            wb.risk_level.toUpperCase() + ' (' + wb.risk_score.toFixed(1) + ')',
+            tooltip,
             { direction: 'top' }
         );
 
@@ -129,7 +131,7 @@ function showDetail(data) {
     document.getElementById('panel-title').textContent = data.name;
 
     var badge = document.getElementById('panel-risk-badge');
-    badge.textContent = data.risk_level.toUpperCase();
+    badge.textContent = data.risk_level.replace(/_/g, ' ').toUpperCase();
     badge.className = 'risk-badge ' + data.risk_level;
 
     var scoreEl = document.getElementById('panel-score');
@@ -176,13 +178,14 @@ function renderReports(reports) {
 
     reports.forEach(function (r) {
         var timeAgo = getTimeAgo(r.created_at);
-        var name = r.reporter_name || 'Anonymous';
+        var name = document.createElement('span');
+        name.textContent = r.reporter_name || 'Anonymous';
         var type = r.contamination_type.replace(/_/g, ' ');
         type = type.charAt(0).toUpperCase() + type.slice(1);
         var li = document.createElement('li');
         li.innerHTML =
             '<span class="report-type">' + type + '</span>' +
-            '<br><span class="report-meta">' + name + ' &middot; ' + timeAgo + ' &middot; Score: ' + r.composite_score.toFixed(1) + '</span>' +
+            '<br><span class="report-meta">' + name.innerHTML + ' &middot; ' + timeAgo + ' &middot; Score: ' + r.composite_score.toFixed(1) + '</span>' +
             satelliteBadge(r.satellite_verdict);
         list.appendChild(li);
     });
@@ -199,9 +202,8 @@ function satelliteBadge(v) {
         return '<br><span style="' + base + 'background:#f0f0f0;color:#888" ' +
             'title="Sub-pixel target / no open water">\uD83D\uDEF0 Satellite unavailable</span>';
     }
-    var exceeds = v.exceeds_clean_baseline === true;
     var label, color, bg;
-    if (exceeds) {
+    if (v.corroboration === 'elevated' || v.corroboration === 'watch') {
         if (v.corroboration === 'elevated') { label = 'Elevated'; color = '#dc3545'; bg = '#fdecee'; }
         else { label = 'Watch'; color = '#b8860b'; bg = '#fdf6e3'; }
     } else {
@@ -248,17 +250,18 @@ function hideEmpty() {
 
 function updateStats(count, waterBodies) {
     // Count by risk level
-    var high = 0, moderate = 0, low = 0;
+    var high = 0, moderate = 0, low = 0, unassigned = 0;
     if (waterBodies) {
         waterBodies.forEach(function (wb) {
             if (wb.risk_level === 'high') high++;
             else if (wb.risk_level === 'moderate') moderate++;
-            else low++;
+            else if (wb.risk_level === 'low') low++;
+            else unassigned++;
         });
     }
 
     document.getElementById('stats-text').textContent =
-        count + ' water bodies | ' + high + ' high | ' + moderate + ' moderate | ' + low + ' low';
+        count + ' water bodies | ' + high + ' high | ' + moderate + ' moderate | ' + low + ' low | ' + unassigned + ' awaiting review';
     document.getElementById('footer-count').textContent = count + ' water bodies monitored';
     document.getElementById('footer-updated').textContent = 'Last updated: ' + new Date().toLocaleTimeString();
 }

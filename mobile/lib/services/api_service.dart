@@ -4,10 +4,12 @@ import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 class ApiService {
-  // Change this to your machine's local IP for physical device testing
-  // For Android emulator use: http://10.0.2.2:8001/api/v1
-  // For physical device use: http://<YOUR_LOCAL_IP>:8001/api/v1
-  static const String baseUrl = 'http://192.168.0.108:8002/api/v1';
+  static String get baseUrl {
+    const configured = String.fromEnvironment('API_BASE_URL');
+    if (configured.isNotEmpty) return configured;
+    final host = Platform.isAndroid ? '10.0.2.2' : 'localhost';
+    return 'http://$host:8002/api/v1';
+  }
 
   // Timeout duration
   static const Duration timeout = Duration(seconds: 60);
@@ -22,6 +24,7 @@ class ApiService {
     required double latitude,
     required double longitude,
     required String contaminationType,
+    DateTime? capturedAt,
     String? reporterName,
     String? notes,
   }) async {
@@ -60,6 +63,7 @@ class ApiService {
         request.files.add(multipartFile);
 
         // Add form fields
+        if (capturedAt != null) request.fields['captured_at'] = capturedAt.toUtc().toIso8601String();
         request.fields['latitude'] = latitude.toString();
         request.fields['longitude'] = longitude.toString();
         request.fields['contamination_type'] = contaminationType;

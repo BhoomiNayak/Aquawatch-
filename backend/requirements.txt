@@ -1,7 +1,7 @@
 # Web framework
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-python-multipart==0.0.6
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
 
 # Database
 sqlalchemy==2.0.23
@@ -10,13 +10,14 @@ psycopg2-binary==2.9.9
 alembic==1.13.0
 
 # Image processing
-opencv-python==4.8.1.78
+Pillow==13.0.0
+opencv-python-headless==4.8.1.78
 numpy==1.26.2
 
 # Utilities
-python-dotenv==1.0.0
-pydantic[email]==2.5.2
-pydantic-settings==2.1.0
+python-dotenv==1.2.2
+pydantic[email]==2.14.4
+pydantic-settings==2.16.3
 
 # Satellite corroboration layer (offline scripts only — the runtime
 # satellite.py service reads a cached CSV and needs no extra deps).

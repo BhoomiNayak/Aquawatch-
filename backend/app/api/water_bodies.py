@@ -33,7 +33,7 @@ async def list_water_bodies(
     query = db.query(WaterBody)
 
     # Filter by risk level if provided
-    if risk_level and risk_level in ("low", "moderate", "high"):
+    if risk_level and risk_level in ("low", "moderate", "high", "needs_review"):
         query = query.filter(WaterBody.current_risk_level == risk_level)
 
     # Get total count
@@ -206,6 +206,7 @@ async def get_water_body_reports(
             "notes": r.notes,
             "composite_score": r.composite_score,
             "risk_level": r.risk_level,
+            "review_estimate": r.review_estimate,
             "forel_ule_index": r.forel_ule_index,
             "algae_percentage": r.algae_percentage,
             "foam_detected": r.foam_detected,
@@ -215,6 +216,7 @@ async def get_water_body_reports(
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "satellite_verdict": {
                 "status": r.satellite_status,
+                "evidence": r.satellite_evidence or {},
                 "ndci": r.satellite_ndci,
                 "exceeds_clean_baseline": r.satellite_exceeds_clean_baseline,
                 "spatial_confidence": r.satellite_spatial_confidence,

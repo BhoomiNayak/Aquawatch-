@@ -35,26 +35,27 @@ class _ResultScreenState extends State<ResultScreen> {
       status == 'processing' || status == 'pending';
 
   void _startPolling(String reportId) {
-    _pollTimer = Timer.periodic(const Duration(seconds: 3), (timer) async {
+    _pollTimer = Timer(const Duration(seconds: 3), () async {
       _pollCount++;
       try {
         final report = await ApiService.getReport(reportId);
+        if (!mounted) return;
         final verdict = report['satellite_verdict'] as Map<String, dynamic>?;
         final status = (verdict?['status'] ?? 'processing').toString();
-        if (!mounted) return;
-        setState(() {
-          _satelliteVerdict = verdict;
-          _satelliteStatus = status;
-        });
-        if (!_isPending(status) || _pollCount >= _maxPolls) {
-          timer.cancel();
+        if (!_isPending(status)) {
+          setState(() {
+            _satelliteVerdict = verdict;
+            _satelliteStatus = status;
+          });
+          return;
         }
       } catch (_) {
-        // Transient network error — keep polling until the cap.
-        if (_pollCount >= _maxPolls) {
-          timer.cancel();
-          if (mounted) setState(() => _satelliteStatus = 'error');
-        }
+        if (!mounted) return;
+      }
+      if (_pollCount < _maxPolls) {
+        _startPolling(reportId);
+      } else {
+        setState(() => _satelliteStatus = 'timeout');
       }
     });
   }
@@ -72,14 +73,15 @@ class _ResultScreenState extends State<ResultScreen> {
     final waterBody = result['water_body'] ?? {};
     final analysis = result['analysis'] ?? {};
     final forelUle = analysis['forel_ule'] ?? {};
+    final objects = analysis['river_objects'];
+    final boxes = (objects?['objects'] as List?) ?? [];
     final algae = analysis['algae'] ?? {};
     final foam = analysis['foam'] ?? {};
     final turbidity = analysis['turbidity'] ?? {};
     final oilSheen = analysis['oil_sheen'] ?? {};
     final colorAbnormality = analysis['color_abnormality'] ?? {};
     final debris = analysis['surface_debris'] ?? {};
-    final yolo = result['yolo_detection'] ?? {};
-    final efficientnet = result['efficientnet'] ?? {};
+
 
     final riskLevel = risk['risk_level'] ?? 'unknown';
     final score = (risk['composite_score'] ?? 0).toDouble();
@@ -92,8 +94,11 @@ class _ResultScreenState extends State<ResultScreen> {
       case 'moderate':
         riskColor = const Color(0xFFFFC107);
         break;
-      default:
+      case 'low':
         riskColor = const Color(0xFF28A745);
+        break;
+      default:
+        riskColor = Colors.blueGrey;
     }
 
     return Scaffold(
@@ -114,7 +119,9 @@ class _ResultScreenState extends State<ResultScreen> {
               child: Column(
                 children: [
                   Text(
-                    '${riskLevel.toUpperCase()} RISK',
+                    ['low', 'moderate', 'high'].contains(riskLevel)
+                        ? '${riskLevel.toUpperCase()} REVIEW PRIORITY'
+                        : 'HUMAN REVIEW NEEDED',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.bold,
@@ -124,15 +131,7 @@ class _ResultScreenState extends State<ResultScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    score.toStringAsFixed(1),
-                    style: TextStyle(
-                      fontSize: 48,
-                      fontWeight: FontWeight.bold,
-                      color: riskColor,
-                    ),
-                  ),
-                  Text(
-                    'Risk Score / 100',
+                    'Visual indicator index ${score.toStringAsFixed(1)} / 100',
                     style: TextStyle(fontSize: 13, color: Colors.grey[600]),
                   ),
                   const SizedBox(height: 12),
@@ -154,38 +153,29 @@ class _ResultScreenState extends State<ResultScreen> {
             _buildSatelliteSection(),
             const SizedBox(height: 16),
 
-            // AI Classification (EfficientNet + YOLO)
-            _buildSection('AI Classification', [
-              _buildChip(
-                'Water Quality',
-                efficientnet['prediction'] == 'bad' ? 'Polluted' : 'Clean',
-                efficientnet['prediction'] == 'bad' ? Colors.red : Colors.green,
-                '${((efficientnet['confidence'] ?? 0) * 100).toStringAsFixed(0)}%',
-              ),
-              const SizedBox(height: 8),
-              _buildChip(
-                'Water Type',
-                (yolo['prediction'] ?? 'unknown').toString().toUpperCase(),
-                _getYoloColor(yolo['prediction'] ?? 'unknown'),
-                '${((yolo['confidence'] ?? 0) * 100).toStringAsFixed(0)}%',
-              ),
-            ]),
-            const SizedBox(height: 16),
-
+            if (objects?['status'] == 'assessed') ...[
+              _buildSection('Possible objects for review', [
+                _buildInfoRow('Floating waste', boxes.where((box) => box['label'] == 'floating_waste').length.toString()),
+                _buildInfoRow('River vegetation', boxes.where((box) => box['label'] == 'river_vegetation').length.toString()),
+              ]),
+              const SizedBox(height: 16),
+            ],
             // Detailed CV Analysis
             _buildSection('Detailed Analysis', [
               _buildAnalysisRow(
-                'Forel-Ule Index',
+                'Apparent Forel-Ule colour',
                 '${forelUle['fu_index'] ?? '-'}',
-                forelUle['fu_color_name'] ?? '',
+                forelUle['fu_index'] == null
+                    ? (forelUle['status'] ?? 'unavailable').toString().replaceAll('_', ' ')
+                    : forelUle['fu_color_name'] ?? '',
                 Icons.palette,
               ),
-              _buildProgressRow('Algae Coverage', (algae['algae_percentage'] ?? 0).toDouble(), Colors.green),
-              _buildProgressRow('Foam Coverage', (foam['foam_coverage_percentage'] ?? 0).toDouble(), Colors.grey),
-              _buildProgressRow('Clarity', (turbidity['turbidity_score'] ?? 0).toDouble(), Colors.blue),
+              _buildProgressRow('Green surface pixels', (algae['algae_percentage'] ?? 0).toDouble(), Colors.green),
+              _buildProgressRow('Bright patches', (foam['foam_coverage_percentage'] ?? 0).toDouble(), Colors.grey),
+              _buildProgressRow('Image texture', (turbidity['turbidity_score'] ?? 0).toDouble(), Colors.blue),
               _buildProgressRow('Oil Sheen', (oilSheen['oil_coverage_percentage'] ?? 0).toDouble(), Colors.purple),
               _buildProgressRow('Color Abnormality', (colorAbnormality['color_abnormality_score'] ?? 0).toDouble(), Colors.orange),
-              _buildProgressRow('Surface Debris', (debris['contour_density'] ?? 0).toDouble(), Colors.brown),
+              _buildProgressRow('Edge density', (debris['contour_density'] ?? 0).toDouble(), Colors.brown),
             ]),
             const SizedBox(height: 16),
 
@@ -194,9 +184,8 @@ class _ResultScreenState extends State<ResultScreen> {
               _buildInfoRow('Water Color', forelUle['fu_color_name'] ?? '-'),
               _buildInfoRow('Algae', algae['severity'] ?? '-'),
               _buildInfoRow('Foam', foam['foam_detected'] == true ? 'Detected (${(foam['foam_coverage_percentage'] ?? 0).toStringAsFixed(1)}%)' : 'Not detected'),
-              _buildInfoRow('Clarity', turbidity['clarity_description'] ?? '-'),
+              _buildInfoRow('Image texture', turbidity['clarity_description'] ?? '-'),
               _buildInfoRow('Oil Sheen', oilSheen['confidence'] ?? '-'),
-              _buildInfoRow('Debris', debris['description'] ?? '-'),
             ]),
             const SizedBox(height: 24),
 
@@ -278,7 +267,7 @@ class _ResultScreenState extends State<ResultScreen> {
 
     final String anomalyLabel;
     final Color anomalyColor;
-    if (exceeds) {
+    if (corroboration == 'elevated' || corroboration == 'watch') {
       anomalyLabel = corroboration == 'elevated' ? 'ELEVATED' : 'WATCH';
       anomalyColor = corroboration == 'elevated'
           ? const Color(0xFFDC3545)
@@ -289,7 +278,7 @@ class _ResultScreenState extends State<ResultScreen> {
     }
 
     final modeLabel =
-        mode == 'cached_lake' ? 'Tracked Lake' : 'Dynamic Point Buffer';
+        mode == 'cached_lake' ? 'Tracked Lake' : mode == 'capture_window_lake' ? 'Mapped lake' : 'Dynamic Point Buffer';
     final confidenceLabel = confidence.isEmpty
         ? '-'
         : '${confidence[0].toUpperCase()}${confidence.substring(1)}';
@@ -335,6 +324,12 @@ class _ResultScreenState extends State<ResultScreen> {
               exceeds ? 'Above baseline' : 'At/below baseline'),
           _buildInfoRow('Spatial confidence', confidenceLabel),
           _buildInfoRow('Source', modeLabel),
+          if (verdict?['evidence']?['latest_date'] != null)
+            _buildInfoRow('Observation month', verdict!['evidence']['latest_date']),
+          if (verdict?['evidence']?['review_reason'] != null)
+            _buildInfoRow('Inspection evidence', (verdict!['evidence']['review_reason'] as String).replaceAll('_', ' ')),
+          if (verdict?['evidence']?['window_days'] != null)
+            _buildInfoRow('Imagery window', "${verdict!['evidence']['window_days']} days ending before ${verdict['evidence']['window_end_exclusive']}"),
           const SizedBox(height: 6),
           Text(
             'Independent physical corroboration. Relative anomaly (not '
@@ -359,19 +354,6 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
-  Color _getYoloColor(String prediction) {
-    switch (prediction) {
-      case 'polluted':
-        return Colors.red;
-      case 'turbid':
-        return Colors.orange;
-      case 'clean':
-        return Colors.green;
-      default:
-        return Colors.grey;
-    }
-  }
-
   Widget _buildSection(String title, List<Widget> children) {
     return Container(
       width: double.infinity,
@@ -389,28 +371,6 @@ class _ResultScreenState extends State<ResultScreen> {
           ...children,
         ],
       ),
-    );
-  }
-
-  Widget _buildChip(String label, String value, Color color, String confidence) {
-    return Row(
-      children: [
-        Text('$label: ', style: TextStyle(color: Colors.grey[700], fontSize: 14)),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: color.withValues(alpha: 0.3)),
-          ),
-          child: Text(
-            value,
-            style: TextStyle(color: color, fontWeight: FontWeight.w600, fontSize: 13),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(confidence, style: TextStyle(color: Colors.grey[500], fontSize: 12)),
-      ],
     );
   }
 

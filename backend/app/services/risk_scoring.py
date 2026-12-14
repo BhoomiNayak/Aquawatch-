@@ -45,7 +45,7 @@ def calculate_composite_score(
     algae_percentage: float,
     foam_coverage_percentage: float,
     turbidity_score: float,
-    fu_quality_score: float,
+    fu_quality_score: float | None,
     oil_coverage_percentage: float = 0.0,
     color_abnormality_score: float = 0.0,
     debris_density: float = 0.0,
@@ -73,7 +73,8 @@ def calculate_composite_score(
     algae_percentage = _clamp(algae_percentage)
     foam_coverage_percentage = _clamp(foam_coverage_percentage)
     turbidity_score = _clamp(turbidity_score)
-    fu_quality_score = _clamp(fu_quality_score)
+    # A colour class carries no calibrated pollution severity. Older inputs may
+    # still supply the historical numeric feature for research comparisons.
     oil_coverage_percentage = _clamp(oil_coverage_percentage)
     color_abnormality_score = _clamp(color_abnormality_score)
     debris_density = _clamp(debris_density)
@@ -88,7 +89,7 @@ def calculate_composite_score(
 
     # Inverted factors (higher input = LOWER risk, so we invert)
     turbidity_component = (100.0 - turbidity_score) * WEIGHTS["turbidity"]
-    fu_component = (100.0 - fu_quality_score) * WEIGHTS["forel_ule"]
+    fu_component = 0.0 if fu_quality_score is None else (100.0 - _clamp(fu_quality_score)) * WEIGHTS["forel_ule"]
 
     # Sum
     composite = (

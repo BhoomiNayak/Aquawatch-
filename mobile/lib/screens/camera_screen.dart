@@ -82,7 +82,7 @@ class _CameraScreenState extends State<CameraScreen> {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (context) => ReportFormScreen(imageFile: File(photo.path)),
+            builder: (context) => ReportFormScreen(imageFile: File(photo.path), fromGallery: source == ImageSource.gallery, capturedAt: source == ImageSource.camera ? DateTime.now().toUtc() : null),
           ),
         );
       } else if (mounted) {

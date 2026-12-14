@@ -55,6 +55,7 @@ def find_nearest_water_body(
             )
             ORDER BY distance_meters
             LIMIT 1
+            FOR UPDATE
         """),
         {
             "point": point_wkt,

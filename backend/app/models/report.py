@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import String, Float, Integer, Boolean, Text, DateTime, ForeignKey
+from sqlalchemy import JSON, String, Float, Integer, Boolean, Text, DateTime, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from geoalchemy2 import Geometry
 
@@ -43,6 +43,11 @@ class Report(Base):
     foam_coverage_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     turbidity_score: Mapped[float | None] = mapped_column(Float, nullable=True)
 
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    inspection_outcome: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    river_objects: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    review_estimate: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # Composite score
     composite_score: Mapped[float] = mapped_column(Float, nullable=False)
     risk_level: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -50,6 +55,7 @@ class Report(Base):
     # Satellite corroboration (filled asynchronously by a background task).
     # status: pending -> processing -> done | unavailable | error
     satellite_status: Mapped[str] = mapped_column(String(20), default="pending")
+    satellite_evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     satellite_ndci: Mapped[float | None] = mapped_column(Float, nullable=True)
     satellite_exceeds_clean_baseline: Mapped[bool | None] = mapped_column(
         Boolean, nullable=True

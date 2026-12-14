@@ -10,7 +10,14 @@ Endpoints:
   POST /alerts/{id}/dismiss      mark as false alarm
 """
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
+from typing import Literal
+from pydantic import BaseModel
+from app.models.report import Report
+from secrets import compare_digest
+from fastapi import APIRouter, Depends, HTTPException, Security
+from fastapi.security import APIKeyHeader
+from app.config import get_settings
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -18,7 +25,18 @@ from app.models.alert import Alert
 from app.models.authority import Authority
 from app.services.alerting import send_alert
 
-router = APIRouter()
+operator_key = APIKeyHeader(name="X-Operator-Token", auto_error=False)
+
+
+def require_operator(key: str | None = Security(operator_key)):
+    expected = get_settings().operator_token
+    if not expected:
+        raise HTTPException(503, "Operator access has not been configured")
+    if not key or not compare_digest(key.encode(), expected.encode()):
+        raise HTTPException(403, "Operator credentials required")
+
+
+router = APIRouter(dependencies=[Depends(require_operator)])
 
 
 def _alert_payload(a: Alert) -> dict:
@@ -76,9 +94,11 @@ async def get_alert(alert_id: str, db: Session = Depends(get_db)):
 @router.post("/alerts/{alert_id}/assign")
 async def assign_authority(alert_id: str, authority_id: str,
                            db: Session = Depends(get_db)):
-    a = db.get(Alert, alert_id)
+    a = db.get(Alert, alert_id, with_for_update=True)
     if a is None:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if a.status != "pending_review":
+        raise HTTPException(409, "Only pending alerts can be assigned")
     auth = db.get(Authority, authority_id)
     if auth is None:
         raise HTTPException(status_code=404, detail="Authority not found")
@@ -92,7 +112,7 @@ async def assign_authority(alert_id: str, authority_id: str,
 @router.post("/alerts/{alert_id}/send", status_code=200)
 async def send(alert_id: str, db: Session = Depends(get_db)):
     """Operator confirms dispatch. Dry-run unless SMTP configured + ALERTS_DRY_RUN=false."""
-    a = db.get(Alert, alert_id)
+    a = db.get(Alert, alert_id, with_for_update=True)
     if a is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     if a.status == "dismissed":
@@ -105,10 +125,27 @@ async def send(alert_id: str, db: Session = Depends(get_db)):
 @router.post("/alerts/{alert_id}/dismiss", status_code=200)
 async def dismiss(alert_id: str, reason: str | None = None,
                   db: Session = Depends(get_db)):
-    a = db.get(Alert, alert_id)
+    a = db.get(Alert, alert_id, with_for_update=True)
     if a is None:
         raise HTTPException(status_code=404, detail="Alert not found")
+    if a.status == "sent":
+        raise HTTPException(409, "Sent alerts cannot be dismissed")
     a.status = "dismissed"
     a.send_note = f"dismissed: {reason}" if reason else "dismissed (false alarm)"
     db.commit()
     return _alert_payload(a)
+
+
+class InspectionResult(BaseModel):
+    outcome: Literal["confirmed", "no_issue_found", "inconclusive"]
+
+
+@router.put("/reports/{report_id}/inspection")
+def record_inspection(report_id: str, result: InspectionResult, db: Session = Depends(get_db)):
+    report = db.query(Report).filter_by(id=report_id).with_for_update().one_or_none()
+    if report is None:
+        raise HTTPException(404, "Report not found")
+    if (report.inspection_outcome or {}).get("outcome") != result.outcome:
+        report.inspection_outcome = {"outcome": result.outcome, "recorded_at": datetime.now(timezone.utc).isoformat()}
+        db.commit()
+    return report.inspection_outcome

@@ -1,3 +1,5 @@
+> Runtime correction: the EyeOnWater good/bad target measures photo suitability. Historical pollution experiments below used an invalid label mapping. See the corrected presentation guide.
+
 # AquaWatch: Methodology for a Cross-Modal Citizen-Science Water-Quality Triage System
 
 ## 1. Overview and contributions
@@ -20,7 +22,7 @@ The paper's contributions are deliberately framed around **honest findings**, no
 
 | Dataset | Size | Labels | Origin | Role | License status |
 |---|---|---|---|---|---|
-| EyeOnWater | 22,376 (12,357 good / 10,019 bad) | binary clean/polluted | global citizen science | train classifier | research-use (not redistributed) |
+| EyeOnWater | 22,376 (12,357 good / 10,019 bad) | photo suitable/unsuitable for colour measurement | global citizen science | train classifier | research-use (not redistributed) |
 | Indian benchmark (`local_benchmark`) | 200 | 3-class severity + consensus | curated Indian water bodies | **evaluation only** | image provenance to be documented |
 | Pollution-type set | 223 (8 categories) | pollution type | Wikimedia/Flickr | CV-detector validation | **CC, fully attributed** |
 | River segmentation (Roboflow) | 949 (665/189/95) | clean/turbid/polluted + masks | Indonesian rivers | train YOLO | CC-BY-4.0 |

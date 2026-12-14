@@ -2,7 +2,7 @@
 Computer Vision Analysis Pipeline for Water Body Photos.
 
 Combines seven analysis techniques:
-1. Forel-Ule Colorimetric Analysis — dominant water color → FU index → quality score
+1. Forel-Ule Colorimetric Analysis — apparent water hue → approximate FU index when usable
 2. Algae Detection — green-hue percentage in HSV space
 3. Foam Detection — bright, low-saturation blob detection
 4. Turbidity Estimation — Laplacian variance (edge sharpness)
@@ -14,11 +14,7 @@ Combines seven analysis techniques:
 import cv2
 import numpy as np
 
-from app.utils.forel_ule import (
-    find_nearest_fu_index,
-    get_fu_color_name,
-    get_fu_quality_score,
-)
+from app.utils.forel_ule import apparent_colour
 
 
 def preprocess_image(image_bytes: bytes, max_dimension: int = 800) -> np.ndarray:
@@ -27,7 +23,7 @@ def preprocess_image(image_bytes: bytes, max_dimension: int = 800) -> np.ndarray
 
     - Decodes JPEG/PNG from raw bytes
     - Resizes if larger than max_dimension (maintains aspect ratio)
-    - Extracts center 60% ROI (avoids edges/sky/banks)
+    - Extracts center 80% ROI (may include sky or banks)
 
     Args:
         image_bytes: Raw image file bytes.
@@ -57,62 +53,24 @@ def preprocess_image(image_bytes: bytes, max_dimension: int = 800) -> np.ndarray
     h, w = img.shape[:2]
     if max(h, w) > max_dimension:
         scale = max_dimension / max(h, w)
-        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        img = cv2.resize(img, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
 
     # Extract ROI: center 80% of image (wider to capture edge debris)
     h, w = img.shape[:2]
     y_start = int(h * 0.1)
-    y_end = int(h * 0.9)
+    y_end = max(1, int(h * 0.9))
     x_start = int(w * 0.1)
-    x_end = int(w * 0.9)
+    x_end = max(1, int(w * 0.9))
     roi = img[y_start:y_end, x_start:x_end]
 
+    if roi.shape[0] * roi.shape[1] < 3:
+        raise ValueError('Image is too small for color analysis.')
     return roi
 
 
 def analyze_forel_ule(roi: np.ndarray) -> dict:
-    """
-    Extract dominant water color and map to Forel-Ule index.
-
-    Uses k-means clustering (k=3) to find the dominant color,
-    then matches to the nearest FU reference color.
-
-    Returns:
-        {
-            "fu_index": int (1-21),
-            "fu_color_name": str,
-            "fu_quality_score": float (0-100, higher = cleaner),
-            "dominant_rgb": [r, g, b]
-        }
-    """
-    # Convert BGR to RGB
-    rgb = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
-
-    # Reshape to pixel list for k-means
-    pixels = rgb.reshape(-1, 3).astype(np.float32)
-
-    # K-means clustering (k=3) to find dominant colors
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 1.0)
-    k = 3
-    _, labels, centers = cv2.kmeans(
-        pixels, k, None, criteria, 5, cv2.KMEANS_RANDOM_CENTERS
-    )
-
-    # Pick the largest cluster as dominant color
-    counts = np.bincount(labels.flatten())
-    dominant_idx = np.argmax(counts)
-    dominant_color = centers[dominant_idx].astype(int)
-
-    # Find nearest FU index
-    dominant_rgb = tuple(dominant_color.tolist())
-    fu_index = find_nearest_fu_index(dominant_rgb)
-
-    return {
-        "fu_index": fu_index,
-        "fu_color_name": get_fu_color_name(fu_index),
-        "fu_quality_score": get_fu_quality_score(fu_index),
-        "dominant_rgb": list(dominant_rgb),
-    }
+    """Apparent hue of the central water surface, subject to image suitability."""
+    return apparent_colour(cv2.cvtColor(roi, cv2.COLOR_BGR2RGB))
 
 
 def detect_algae(roi: np.ndarray) -> dict:

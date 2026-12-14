@@ -35,7 +35,7 @@ _LEVEL_ORDER = {"low": 0, "moderate": 1, "high": 2}
 
 def _meets_threshold(risk_level: str) -> bool:
     s = get_settings()
-    return _LEVEL_ORDER.get(risk_level, 0) >= _LEVEL_ORDER.get(s.alerts_min_level, 2)
+    return _LEVEL_ORDER.get(risk_level, -1) >= _LEVEL_ORDER.get(s.alerts_min_level, 2)
 
 
 def match_authority(db: Session, water_body: WaterBody) -> Authority | None:
@@ -59,22 +59,27 @@ def compose_message(report: Report, water_body: WaterBody,
                     authority: Authority | None) -> tuple[str, str]:
     """Return (subject, body) for the alert e-mail."""
     name = water_body.name or "an unnamed water body"
-    subject = f"[AquaWatch] {report.risk_level.upper()} pollution risk reported — {name}"
+    subject = f"[AquaWatch] Inspection request — {name}"
     sat = report.satellite_corroboration or "unavailable"
+    evidence = report.satellite_evidence or {}
+    period = evidence.get("latest_date")
+    if evidence.get("window_days") and evidence.get("window_end_exclusive"):
+        period = f"{evidence['window_days']}-day composite through {evidence['window_end_exclusive']} (exclusive)"
     lines = [
         f"Dear {authority.name if authority else 'Water Quality Authority'},",
         "",
-        "A citizen report submitted via AquaWatch indicates a HIGH pollution "
-        "risk at the following location. This is a preliminary, appearance-based "
+        "A citizen observation at this location has been flagged for review. "
+        "This is a preliminary, appearance-based "
         "screening alert and requires on-site verification.",
         "",
         f"  Water body     : {name}",
         f"  Location       : {water_body.city}, {water_body.state} "
         f"({report.latitude:.5f}, {report.longitude:.5f})",
-        f"  Risk level     : {report.risk_level.upper()}  (composite score "
+        f"  Photo priority : {report.risk_level.upper()}  (visual indicator index "
         f"{report.composite_score:.1f}/100)",
+        f"  Satellite review reason: {evidence.get('review_reason', 'awaiting imagery')}",
         f"  Contamination  : {report.contamination_type}",
-        f"  Satellite NDCI corroboration : {sat}",
+        f"  Satellite chlorophyll indicator : {sat}; observation period: {period or 'unknown'}",
         f"  Reported at    : {report.created_at.isoformat() if report.created_at else 'n/a'}",
         f"  Report ID      : {report.id}",
     ]
@@ -96,8 +101,18 @@ def create_alert_candidate(db: Session, report: Report,
                            water_body: WaterBody) -> Alert | None:
     """Create a pending_review alert for a HIGH-risk report. Never sends."""
     s = get_settings()
-    if not s.alerts_enabled or not _meets_threshold(report.risk_level):
+    # Severe citizen observations still reach a reviewer when photo inference abstains.
+    reported_hazard = report.contamination_type in {"fish_kill", "oil_spill", "industrial_discharge"}
+    algae_support = (report.satellite_evidence or {}).get("supports_algae_review") is True
+    if not s.alerts_enabled or not (_meets_threshold(report.risk_level) or reported_hazard or algae_support):
         return None
+
+    existing = db.query(Alert).filter_by(report_id=report.id).with_for_update().first()
+    if existing is not None:
+        if existing.status == "pending_review" and report.satellite_checked_at:
+            existing.satellite_corroboration = report.satellite_corroboration
+            existing.subject, existing.body = compose_message(report, water_body, db.get(Authority, existing.authority_id) if existing.authority_id else None)
+        return existing
 
     authority = match_authority(db, water_body)
     subject, body = compose_message(report, water_body, authority)
@@ -106,7 +121,7 @@ def create_alert_candidate(db: Session, report: Report,
         report_id=report.id,
         water_body_id=water_body.id,
         authority_id=authority.id if authority else None,
-        risk_level=report.risk_level,
+        risk_level="high" if algae_support or reported_hazard else report.risk_level,
         composite_score=report.composite_score,
         satellite_corroboration=report.satellite_corroboration,
         status="pending_review",
@@ -128,11 +143,16 @@ def send_alert(db: Session, alert: Alert) -> dict:
     """Operator-confirmed send. Dry-run by default; real SMTP only if configured."""
     s = get_settings()
     if alert.status == "sent":
-        return {"status": "sent", "note": "already sent", "dry_run": False}
+        return {"status": "sent", "note": "already sent", "dry_run": (alert.send_note or "").startswith("DRY-RUN:")}
     if not alert.recipient:
         return {"status": "error", "note": "no recipient — assign an authority first"}
 
-    if s.alerts_dry_run or not s.smtp_host:
+    if not s.alerts_dry_run:
+        authority = db.get(Authority, alert.authority_id) if alert.authority_id else None
+        if not s.smtp_host or not authority or not authority.verified or authority.email != alert.recipient:
+            return {"status": "error", "note": "Live delivery requires SMTP and a verified authority recipient"}
+
+    if s.alerts_dry_run:
         alert.status = "sent"
         alert.sent_at = datetime.now(timezone.utc)
         alert.send_note = ("DRY-RUN: message composed and stored, not dispatched "

@@ -6,8 +6,10 @@ import 'result_screen.dart';
 
 class ReportFormScreen extends StatefulWidget {
   final File imageFile;
+  final bool fromGallery;
+  final DateTime? capturedAt;
 
-  const ReportFormScreen({super.key, required this.imageFile});
+  const ReportFormScreen({super.key, required this.imageFile, this.fromGallery = false, this.capturedAt});
 
   @override
   State<ReportFormScreen> createState() => _ReportFormScreenState();
@@ -18,9 +20,23 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
   String _contaminationType = 'others';
   String _reporterName = '';
   String _notes = '';
+  DateTime? _galleryCapture;
+  Future<void> _pickCapture() async {
+    final now = DateTime.now();
+    final day = await showDatePicker(context: context, initialDate: _galleryCapture ?? now,
+        firstDate: DateTime(1970), lastDate: now);
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_galleryCapture ?? now));
+    if (time == null || !mounted) return;
+    setState(() => _galleryCapture = DateTime(day.year, day.month, day.day, time.hour, time.minute));
+  }
+
   bool _isSubmitting = false;
   double? _latitude;
   double? _longitude;
+  bool _manualLocation = false;
+  int _locationRequest = 0;
+  bool _locationFailed = false;
   String _locationStatus = 'Getting location...';
 
   final List<Map<String, String>> _contaminationTypes = [
@@ -38,19 +54,31 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
   @override
   void initState() {
     super.initState();
-    _getLocation();
+    _manualLocation = widget.fromGallery;
+    if (!_manualLocation) _getLocation();
   }
 
   Future<void> _getLocation() async {
+    final request = ++_locationRequest;
+    setState(() {
+      _manualLocation = false;
+      _latitude = null;
+      _longitude = null;
+      _locationFailed = false;
+      _locationStatus = 'Getting location...';
+    });
     try {
       final position = await LocationService.getCurrentPosition();
+      if (!mounted || request != _locationRequest) return;
       setState(() {
         _latitude = position.latitude;
         _longitude = position.longitude;
         _locationStatus = '${position.latitude.toStringAsFixed(4)}, ${position.longitude.toStringAsFixed(4)}';
       });
     } catch (e) {
+      if (!mounted || request != _locationRequest) return;
       setState(() {
+        _locationFailed = true;
         _locationStatus = 'Location unavailable: $e';
       });
     }
@@ -58,6 +86,7 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    _formKey.currentState!.save();
     if (_latitude == null || _longitude == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Waiting for GPS location...')),
@@ -65,7 +94,6 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
       return;
     }
 
-    _formKey.currentState!.save();
     setState(() { _isSubmitting = true; });
 
     try {
@@ -73,6 +101,7 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
         imageFile: widget.imageFile,
         latitude: _latitude!,
         longitude: _longitude!,
+        capturedAt: widget.capturedAt ?? _galleryCapture,
         contaminationType: _contaminationType,
         reporterName: _reporterName.isEmpty ? null : _reporterName,
         notes: _notes.isEmpty ? null : _notes,
@@ -96,6 +125,32 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
     }
   }
 
+  Widget _coordinateField(bool latitude) {
+    final label = latitude ? 'Latitude' : 'Longitude';
+    final limit = latitude ? 90 : 180;
+    return TextFormField(
+      key: ValueKey(label),
+      initialValue: (latitude ? _latitude : _longitude)?.toString(),
+      decoration: InputDecoration(labelText: label),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+      validator: (value) {
+        final number = double.tryParse(value?.trim() ?? '');
+        if (number == null || !number.isFinite || number.abs() > limit) {
+          return 'Enter a coordinate between -$limit and $limit';
+        }
+        return null;
+      },
+      onSaved: (value) {
+        final number = double.parse(value!.trim());
+        if (latitude) {
+          _latitude = number;
+        } else {
+          _longitude = number;
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -107,6 +162,9 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (widget.fromGallery)
+                TextButton(onPressed: _pickCapture, child: Text(_galleryCapture == null
+                    ? 'Add photo capture time (optional)' : 'Photo taken: ${_galleryCapture!.toLocal()}')),
               // Photo preview
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
@@ -120,18 +178,22 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
               const SizedBox(height: 16),
 
               // Location
-              Row(
-                children: [
-                  Icon(Icons.location_on, size: 18, color: Colors.grey[600]),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      _locationStatus,
-                      style: TextStyle(fontSize: 13, color: Colors.grey[600]),
-                    ),
-                  ),
-                ],
-              ),
+              Text('Where was this photo taken?', style: Theme.of(context).textTheme.titleSmall),
+              if (_manualLocation) ...[
+                _coordinateField(true),
+                _coordinateField(false),
+                TextButton(onPressed: _getLocation, child: const Text('I am at the photo site · use GPS')),
+              ] else ...[
+                Text(_locationStatus),
+                if (_locationFailed)
+                  TextButton(onPressed: _getLocation, child: const Text('Retry GPS')),
+                TextButton(onPressed: () {
+                  setState(() {
+                    _locationRequest++;
+                    _manualLocation = true;
+                  });
+                }, child: const Text('Enter the photo coordinates')),
+              ],
               const SizedBox(height: 20),
 
               // Contamination type
@@ -158,6 +220,7 @@ class _ReportFormScreenState extends State<ReportFormScreen> {
                   border: OutlineInputBorder(),
                   hintText: 'Enter your name',
                 ),
+                maxLength: 100,
                 onSaved: (val) { _reporterName = val ?? ''; },
               ),
               const SizedBox(height: 16),

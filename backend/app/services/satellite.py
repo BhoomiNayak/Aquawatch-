@@ -40,10 +40,14 @@ Public API
 
 from __future__ import annotations
 
+from functools import lru_cache
+from pathlib import Path
+import json
+import math
 import csv
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 BASE = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
 MONTHLY_CSV = os.path.join(BASE, "reports", "sentinel_ndci_monthly.csv")
@@ -107,11 +111,15 @@ def _load(force: bool = False):
                     ndci = float(val)
                 except ValueError:
                     continue
+                if not math.isfinite(ndci):
+                    continue
                 rec = by_lake.setdefault(lake, {
                     "lake": lake,
                     "category": row.get("category", "unknown"),
+                    "quality": {},
                     "series": [],   # list of (date, ndci)
                 })
+                rec["quality"][row["date"]] = (int(row.get("water_px") or 0), int(row.get("n_scenes") or 0))
                 rec["series"].append((row["date"], ndci))
 
         # finalize per-lake stats
@@ -334,7 +342,7 @@ def _composite_stats(ee, region, end, days):
 def get_metrics_for_point(lat: float, lon: float,
                           buffer_m: int = POINT_BUFFER_M,
                           lookback_days: int = LOOKBACK_DAYS,
-                          min_water_px: int = MIN_WATER_PX) -> dict:
+                          min_water_px: int = MIN_WATER_PX, *, end_date=None) -> dict:
     """
     Best-effort satellite corroboration for an arbitrary GPS point.
 
@@ -363,7 +371,8 @@ def get_metrics_for_point(lat: float, lon: float,
     try:
         import datetime as _dt
         point = ee.Geometry.Point([lon, lat])
-        end = ee.Date(_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d"))
+        end_date = end_date or _dt.datetime.now(_dt.timezone.utc).date()
+        end = ee.Date(end_date.isoformat())
 
         # Escalate the buffer: bank points and weed-choked shorelines have no
         # open water within 150 m, so widen the search until water appears.
@@ -397,6 +406,8 @@ def get_metrics_for_point(lat: float, lon: float,
                     "buffer_m": b,
                     "spatial_confidence": confidence,
                     "window_days": lookback_days,
+                    "window_start": (end_date - _dt.timedelta(days=lookback_days)).isoformat(),
+                    "window_end_exclusive": end_date.isoformat(),
                     "scenes_used": n_scenes,
                     "source": f"Sentinel-2 L2A on-demand median composite (<{lookback_days}d)",
                     "note": "Relative to clean-reference baseline; not calibrated "
@@ -430,7 +441,7 @@ def _corroboration(metrics: dict) -> str:
     return "nominal"
 
 
-def get_satellite_status_for_water_body(db, water_body) -> dict:
+def get_satellite_status_for_water_body(db, water_body, *, latitude=None, longitude=None, captured_at=None, issue=None, reported_at=None) -> dict:
     """
     Glue for the report pipeline. Given a matched WaterBody:
 
@@ -443,15 +454,98 @@ def get_satellite_status_for_water_body(db, water_body) -> dict:
     name = getattr(water_body, "name", None)
     metrics = get_lake_satellite_metrics(name) if name else {"available": False}
     mode = "cached_lake"
-
-    if not metrics.get("available"):
-        lat = getattr(water_body, "latitude", None)
-        lon = getattr(water_body, "longitude", None)
+    capture_day = captured_at.astimezone(timezone.utc).date() if captured_at else None
+    reason = "issue_outside_algae_check" if issue != "algal_bloom" else "capture_time_unknown"
+    if metrics.get("available") and capture_day:
+        rec = _load()["by_lake"][metrics["lake"]]
+        # Only completed months can provide historical context for a dated photo.
+        history = [(month, v) for month, v in rec["series"] if month < capture_day.strftime("%Y-%m")]
+        if history:
+            month, value = history[-1]
+            prior = [v for _, v in history[:-1]]
+            metrics.update(latest_date=month, ndci_latest=value,
+                           self_anomaly=bool(prior and value > _percentile(prior,75)),
+                           exceeds_clean_baseline=value > _clean_baseline())
+        else:
+            metrics = {"available": False}
+        historical = reported_at and reported_at - captured_at > timedelta(days=7)
+        if issue == "algal_bloom" and historical:
+            reason = "historical_photo"
+        elif issue == "algal_bloom":
+            lake_name = rec["lake"]
+            polygon = _lake_polygons().get(lake_name)
+            reason = "outside_mapped_lake"
+            if polygon and _inside_lake(polygon, longitude, latitude):
+                seasonal = [v for m,v in history if int(m[:4]) < capture_day.year
+                            and (int(m[5:])-capture_day.month)%12 in (0,1,11)
+                            and rec["quality"][m][0] >= MIN_WATER_PX and rec["quality"][m][1] > 0]
+                reason = "insufficient_seasonal_history"
+                if len(seasonal) >= 6:
+                    recent = _recent_lake(lake_name, capture_day)
+                    reason = "recent_lake_observation_unavailable"
+                    if recent:
+                        threshold = _percentile(seasonal, 75)
+                        elevated = recent["live_ndci"] > threshold
+                        metrics = dict(recent, seasonal_p75=threshold, seasonal_months=len(seasonal),
+                                       self_anomaly=elevated, exceeds_clean_baseline=recent["live_ndci"] > _clean_baseline())
+                        mode = "capture_window_lake"
+                        reason = "above_lake_seasonal_range" if elevated else "within_lake_seasonal_range"
+    if not metrics.get("available") and mode == "cached_lake":
+        lat = latitude if latitude is not None else getattr(water_body, "latitude", None)
+        lon = longitude if longitude is not None else getattr(water_body, "longitude", None)
         if lat is not None and lon is not None:
-            metrics = get_metrics_for_point(lat, lon)
+            metrics = get_metrics_for_point(lat, lon, end_date=capture_day)
             mode = "on_demand_point"
-
+            if issue == "algal_bloom" and capture_day and reason == "capture_time_unknown":
+                reason = "no_matched_lake_history"
     metrics["mode"] = mode
+    metrics["review_reason"] = reason
+    metrics["supports_algae_review"] = reason == "above_lake_seasonal_range"
     metrics["corroboration"] = _corroboration(metrics)
     metrics["checked_at"] = datetime.now(timezone.utc).isoformat()
     return metrics
+
+
+@lru_cache(maxsize=1)
+def _lake_polygons():
+    path = Path(BASE)/"datasets/target_lakes.geojson"
+    if not path.is_file():
+        return {}
+    return {f["properties"]["name"]: f["geometry"] for f in json.loads(path.read_bytes())["features"]
+            if f["geometry"]["type"] == "Polygon"}
+
+
+def _inside_lake(geometry, lon, lat):
+    import cv2
+    import numpy as np
+    if lon is None or lat is None:
+        return False
+    rings = geometry["coordinates"]
+    def covers(ring):
+        return cv2.pointPolygonTest(np.asarray(ring, dtype=np.float32), (lon,lat), False) >= 0
+    return covers(rings[0]) and not any(covers(ring) for ring in rings[1:])
+
+
+def _recent_lake(name, day):
+    try:
+        return _recent_lake_success(name, day)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).info("Capture-window lookup unavailable for %s: %s", name, type(exc).__name__)
+        return None
+
+
+@lru_cache(maxsize=128)
+def _recent_lake_success(name, day):
+    # Cache successful identical lake/day queries. Temporary failures can be retried.
+    ee = _init_ee()
+    if ee is None:
+        raise RuntimeError("Earth Engine unavailable")
+    region = ee.Geometry(_lake_polygons()[name])
+    scenes, stats = _composite_stats(ee, region, ee.Date(day.isoformat()), 14)
+    mean = (stats or {}).get("ndci_mean")
+    if scenes < 1 or mean is None or not math.isfinite(mean) or int(stats.get("ndci_count") or 0) < MIN_WATER_PX:
+        raise ValueError("Insufficient water pixels")
+    return dict(available=True, live_ndci=float(stats["ndci_mean"]), water_pixel_count=int(stats["ndci_count"]),
+                scenes_used=scenes, window_days=14, window_start=(day-timedelta(days=14)).isoformat(),
+                window_end_exclusive=day.isoformat(), spatial_confidence="mapped_lake")
